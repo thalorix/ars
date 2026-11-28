@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Radio dell'Arte - Gestione</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', sans-serif; background: #1a1a2e; color: #eee; padding: 30px; max-width: 900px; margin: 0 auto; }
+  h1 { color: #ffd369; margin-bottom: 5px; }
+  .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+  .card { background: #16213e; padding: 20px; border-radius: 12px; margin-bottom: 20px; border: 1px solid #333; }
+  h2 { color: #ffd369; margin-top: 0; margin-bottom: 15px; font-size: 1.3em; }
+  h3 { color: #ffd369; margin-bottom: 10px; }
+  label { display: block; margin: 10px 0 5px; color: #ffd369; font-size: 0.9em; }
+  input, select { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #0a0a14; color: #fff; margin-bottom: 10px; }
+  button { padding: 10px 16px; cursor: pointer; background: #ffd369; border: none; border-radius: 6px; font-weight: bold; color: #1a1a2e; margin-bottom: 10px; }
+  button:hover { background: #ffbf3d; }
+  .btn-del { background: #f44336; color: white; }
+  .btn-del:hover { background: #d32f2f; }
+  .btn-sm { padding: 5px 10px; font-size: 0.85em; margin-bottom: 0; margin-left: 5px; }
+  .file-row { display: flex; justify-content: space-between; align-items: center; padding: 12px; border-bottom: 1px solid #333; transition: 0.2s; }
+  .file-row:hover { background: rgba(255,255,255,0.05); }
+  audio { width: 100%; margin-top: 10px; outline: none; }
+  .ok { color: #4caf50; }
+  .err { color: #f44336; }
+  code { background: #0a0a14; padding: 2px 6px; border-radius: 4px; color: #ffd369; }
+  
+  /* Layout Loop a due colonne */
+  .loop-grid { display: grid; grid-template-columns: 1fr auto 1fr; gap: 15px; align-items: start; }
+  .loop-col label { color: #ffd369; margin-bottom: 5px; display: block; }
+  .loop-col select { height: 200px; }
+  .loop-buttons { display: flex; flex-direction: column; gap: 8px; padding-top: 25px; }
+  .loop-buttons button { margin-bottom: 0; }
+  .loop-order { display: flex; gap: 5px; margin-top: 5px; }
+  .loop-order button { flex: 1; padding: 6px; font-size: 0.85em; margin-bottom: 0; }
+  .loop-options { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-top: 15px; }
+  .loop-options select, .loop-options input { margin-bottom: 0; }
+  .btn-start-loop { width: 100%; margin-top: 15px; padding: 12px; font-size: 1.05em; }
+  .loop-item { display: flex; justify-content: space-between; align-items: center; padding: 8px; background: #0a0a14; margin-bottom: 5px; border-radius: 6px; }
+  .channel-item { display: flex; justify-content: space-between; align-items: center; padding: 8px; border-bottom: 1px solid #333; }
+  .channel-item strong { color: #ffd369; }
+</style>
+</head>
+<body>
+  <div class="top-bar">
+    <div><h1>🎛️ Gestione Radio</h1><small id="who" style="color:#aaa">...</small></div>
+    <button onclick="logout()">🚪 Esci</button>
+  </div>
+  
+  <!-- PLAYER DI TEST -->
+  <div class="card">
+    <h2>🎵 Player di Test</h2>
+    <div id="nowPlaying" style="margin-bottom: 10px; color: #ffd369; font-weight: bold;">Nessun file selezionato</div>
+    <audio id="audioPlayer" controls></audio>
+  </div>
+
+  <!-- FILE CARICATI -->
+  <div class="card">
+    <h2>📁 File Caricati</h2>
+    <div id="fileList" style="min-height: 50px;">Caricamento...</div>
+  </div>
+
+  <!-- GESTIONE CANALI -->
+  <div class="card">
+    <h2>📡 Gestione Canali</h2>
+    <div style="display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 10px; margin-bottom: 15px;">
+      <input type="text" id="chId" placeholder="ID (es. jazz)" style="margin: 0;">
+      <input type="text" id="chNome" placeholder="Nome (es. Jazz)" style="margin: 0;">
+      <input type="text" id="chFreq" placeholder="Freq (es. 105.3)" style="margin: 0;">
+      <button onclick="createChannel()" style="margin: 0;">➕ Crea</button>
+    </div>
+    <div id="channelList" style="min-height: 30px;">Caricamento canali...</div>
+  </div>
+
+  <!-- PLAYLIST LOOP (UNA SOLA VOLTA) -->
+  <div class="card">
+    <h2>🔁 Playlist Loop (Rotazione Automatica)</h2>
+    <p style="font-size:0.85em; color:#aaa; margin-bottom:15px;">Costruisci la playlist: seleziona i file a sinistra e spostali a destra. L'ordine determina la rotazione.</p>
+    
+    <div class="loop-grid">
+      <div class="loop-col">
+        <label>📁 File Disponibili</label>
+        <select id="availableFiles" multiple></select>
+        <p style="font-size:0.75em; color:#888; margin-top:5px;">💡 Click singolo per selezionare</p>
+      </div>
+      <div class="loop-buttons">
+        <button onclick="addToPlaylist()">➡️ Aggiungi</button>
+        <button onclick="removeFromPlaylist()" class="btn-del">⬅️ Rimuovi</button>
+        <button onclick="clearPlaylist()" style="background:#666;">🗑 Svuota</button>
+      </div>
+      <div class="loop-col">
+        <label>🎵 Playlist (ordine di riproduzione)</label>
+        <select id="playlistFiles" multiple></select>
+        <div class="loop-order">
+          <button onclick="moveUp()">⬆ Su</button>
+          <button onclick="moveDown()">⬇ Giù</button>
+        </div>
+      </div>
+    </div>
+    
+    <div class="loop-options">
+      <div>
+        <label>📡 Canale:</label>
+        <select id="loopChannel"></select>
+      </div>
+      <div>
+        <label>⏱ Durata brano (minuti):</label>
+        <input type="number" id="loopIntervalMin" value="3" min="1" max="60">
+      </div>
+    </div>
+    
+    <button class="btn-start-loop" onclick="startLoop()">▶️ AVVIA LOOP SU QUESTO CANALE</button>
+    
+    <div style="margin-top:20px; border-top:1px solid #333; padding-top:15px;">
+      <h3>📻 Loop Attivi</h3>
+      <div id="loopList"><span style="color:#888">Caricamento...</span></div>
+    </div>
+  </div>
+
+  <!-- CARICA NUOVO FILE -->
+  <div class="card">
+    <h2>📤 Carica Nuovo File</h2>
+    <label>Canale di destinazione:</label>
+    <select id="uploadChannel"></select>
+    <input type="file" id="fileInput" accept="audio/*" style="margin-bottom: 10px; width: 100%;">
+    <button onclick="uploadFile()">📤 Carica</button>
+    <p id="uploadMsg" style="margin-top: 10px;"></p>
+  </div>
+
+<script>
+  console.log("🚀 admin.html caricato");
+  const token = localStorage.getItem('token') || '';
+  if (!token) { alert("Sessione scaduta"); window.location.href = "/"; }
+  function getHeaders() { return { 'x-token': token }; }
+
+  // ========== PLAYER ==========
+  function playFile(filename) {
+    console.log("▶️ Play:", filename);
+    const player = document.getElementById('audioPlayer');
+    player.src = '/uploads/' + encodeURIComponent(filename);
+    document.getElementById('nowPlaying').textContent = 'Riproduzione: ' + filename;
+    player.play().catch(err => alert("Errore riproduzione: " + err.message));
+  }
+
+  // ========== FILE LIST ==========
+  async function loadFiles() {
+    try {
+      const res = await fetch('/api/admin/files', { headers: getHeaders() });
+      const data = await res.json();
+      const list = document.getElementById('fileList');
+      list.innerHTML = '';
+      if (!data.files || data.files.length === 0) {
+        list.innerHTML = '<p style="color:#888">Nessun file caricato</p>';
+        return;
+      }
+      data.files.forEach(f => {
+        const row = document.createElement('div');
+        row.className = 'file-row';
+        const name = document.createElement('span');
+        name.textContent = f;
+        name.style.flex = "1";
+        name.style.cursor = "pointer";
+        name.onclick = () => playFile(f);
+        const actions = document.createElement('div');
+        const playBtn = document.createElement('button');
+        playBtn.textContent = '▶ Play';
+        playBtn.className = 'btn-sm';
+        playBtn.onclick = (e) => { e.stopPropagation(); playFile(f); };
+        const delBtn = document.createElement('button');
+        delBtn.textContent = '🗑 Elimina';
+        delBtn.className = 'btn-sm btn-del';
+        delBtn.onclick = (e) => { e.stopPropagation(); deleteFile(f); };
+        actions.appendChild(playBtn);
+        actions.appendChild(delBtn);
+        row.appendChild(name);
+        row.appendChild(actions);
+        list.appendChild(row);
+      });
+    } catch (err) { console.error("Errore file:", err); }
+  }
+
+  async function deleteFile(filename) {
+    if (!confirm('Eliminare "' + filename + '"?')) return;
+    try {
+      const res = await fetch('/api/admin/files/' + encodeURIComponent(filename), { method: 'DELETE', headers: getHeaders() });
+      if (res.ok) {
+        const player = document.getElementById('audioPlayer');
+        if (player.src.includes(encodeURIComponent(filename))) { player.pause(); player.src = ''; document.getElementById('nowPlaying').textContent = 'Nessun file'; }
+        loadFiles(); loadLoopData();
+      } else { const d = await res.json(); alert('Errore: ' + (d.detail || '')); }
+    } catch (err) { alert('Errore rete'); }
+  }
+
+  // ========== UPLOAD ==========
+  async function uploadFile() {
+    const file = document.getElementById('fileInput').files[0];
+    if (!file) return alert("Seleziona un file!");
+    document.getElementById('uploadMsg').textContent = "Caricamento...";
+    const fd = new FormData(); fd.append('file', file);
+    const ch = document.getElementById('uploadChannel').value;
+    try {
+      const res = await fetch('/api/admin/upload?channel=' + ch, { method: 'POST', headers: getHeaders(), body: fd });
+      const d = await res.json();
+      if (res.ok) {
+        document.getElementById('uploadMsg').innerHTML = '<span class="ok">✅ Caricato!</span>';
+        document.getElementById('fileInput').value = '';
+        loadFiles(); loadLoopData();
+      } else { document.getElementById('uploadMsg').innerHTML = '<span class="err">❌ ' + (d.detail||'') + '</span>'; }
+    } catch (err) { document.getElementById('uploadMsg').innerHTML = '<span class="err">❌ Errore rete</span>'; }
+  }
+
+  // ========== CANALI ==========
+  async function loadChannels() {
+    try {
+      const res = await fetch('/api/channels');
+      const channels = await res.json();
+      const list = document.getElementById('channelList');
+      list.innerHTML = '';
+      channels.forEach(ch => {
+        const row = document.createElement('div');
+        row.className = 'channel-item';
+        const info = document.createElement('span');
+        info.innerHTML = '<strong>' + ch.nome + '</strong> <span style="opacity:0.6; font-size:0.85em">(ID: ' + ch.id + ' | Freq: ' + ch.freq + ')</span>';
+        info.style.flex = "1";
+        const actions = document.createElement('div');
+        if (ch.id !== 'arte_visiva' && ch.id !== 'letteratura') {
+          const delBtn = document.createElement('button');
+          delBtn.textContent = '🗑 Elimina';
+          delBtn.className = 'btn-sm btn-del';
+          delBtn.onclick = () => deleteChannel(ch.id);
+          actions.appendChild(delBtn);
+        } else {
+          const badge = document.createElement('span');
+          badge.textContent = '🔒 Default';
+          badge.style.cssText = 'color:#888; font-size:0.8em;';
+          actions.appendChild(badge);
+        }
+        row.appendChild(info);
+        row.appendChild(actions);
+        list.appendChild(row);
+      });
+      // Popola select canali
+      const upSel = document.getElementById('uploadChannel');
+      const loopSel = document.getElementById('loopChannel');
+      if (upSel) upSel.innerHTML = channels.map(c => '<option value="' + c.id + '">' + c.nome + '</option>').join('');
+      if (loopSel) loopSel.innerHTML = channels.map(c => '<option value="' + c.id + '">' + c.nome + '</option>').join('');
+    } catch (err) { console.error("Errore canali:", err); }
+  }
+
+  async function createChannel() {
+    const id = document.getElementById('chId').value.trim();
+    const nome = document.getElementById('chNome').value.trim();
+    const freq = document.getElementById('chFreq').value.trim();
+    if (!id || !nome || !freq) return alert("Compila tutti i campi!");
+    try {
+      const res = await fetch('/api/admin/channels?channel_id=' + encodeURIComponent(id) + '&nome=' + encodeURIComponent(nome) + '&freq=' + encodeURIComponent(freq), { method: 'POST', headers: getHeaders() });
+      const d = await res.json();
+      if (res.ok) {
+        document.getElementById('chId').value = ''; document.getElementById('chNome').value = ''; document.getElementById('chFreq').value = '';
+        loadChannels();
+      } else { alert('Errore: ' + (d.detail || '')); }
+    } catch (err) { alert('Errore rete'); }
+  }
+
+  async function deleteChannel(id) {
+    if (!confirm('Eliminare canale "' + id + '"?')) return;
+    await fetch('/api/admin/channels/' + id, { method: 'DELETE', headers: getHeaders() });
+    loadChannels();
+  }
+
+  // ========== LOOP ==========
+  let playlistList = [];
+
+  async function loadLoopData() {
+    // File disponibili
+    try {
+      const fRes = await fetch('/api/admin/files', {headers: getHeaders()});
+      const fData = await fRes.json();
+      const inPlaylist = new Set(playlistList);
+      const sel = document.getElementById('availableFiles');
+      if (sel) sel.innerHTML = (fData.files || []).filter(f => !inPlaylist.has(f)).map(f => '<option value="' + f + '">' + f + '</option>').join('');
+    } catch (err) { console.error("Errore loop files:", err); }
+    
+    // Loop attivi
+    try {
+      const lRes = await fetch('/api/admin/loops', {headers: getHeaders()});
+      const loops = await lRes.json();
+      const lList = document.getElementById('loopList');
+      if (lList) {
+        if (Object.keys(loops).length === 0) {
+          lList.innerHTML = '<span style="color:#888">Nessun loop attivo</span>';
+        } else {
+          lList.innerHTML = Object.entries(loops).map(([ch, data]) => 
+            '<div class="loop-item"><div><strong style="color:#ffd369">📻 ' + ch + '</strong><br><span style="font-size:0.8em; color:#aaa">' + data.files.length + ' file ogni ' + data.interval + 's</span></div><button class="btn-sm btn-del" onclick="stopLoop(\'' + ch + '\')">⏹ Ferma</button></div>'
+          ).join('');
+        }
+      }
+    } catch (err) { console.error("Errore loop attivi:", err); }
+  }
+
+  function renderPlaylist() {
+    const sel = document.getElementById('playlistFiles');
+    if (!sel) return;
+    sel.innerHTML = playlistList.map((f, i) => '<option value="' + f + '">' + (i + 1) + '. ' + f + '</option>').join('');
+    // Aggiorna disponibili
+    const inPlaylist = new Set(playlistList);
+    const availSel = document.getElementById('availableFiles');
+    if (availSel) {
+      const currentAvail = Array.from(availSel.selectedOptions).map(o => o.value);
+      // Ricarica disponibili
+      loadLoopData();
+    }
+  }
+
+  function addToPlaylist() {
+    const sel = document.getElementById('availableFiles');
+    const selected = Array.from(sel.selectedOptions).map(o => o.value);
+    if (selected.length === 0) return alert('Seleziona almeno un file a sinistra');
+    playlistList = playlistList.concat(selected);
+    renderPlaylist();
+  }
+
+  function removeFromPlaylist() {
+    const sel = document.getElementById('playlistFiles');
+    const selected = Array.from(sel.selectedOptions).map(o => o.value);
+    if (selected.length === 0) return alert('Seleziona almeno un file a destra');
+    playlistList = playlistList.filter(f => !selected.includes(f));
+    renderPlaylist();
+  }
+
+  function clearPlaylist() {
+    if (playlistList.length === 0) return;
+    if (confirm('Svuotare la playlist?')) { playlistList = []; renderPlaylist(); }
+  }
+
+  function moveUp() {
+    const sel = document.getElementById('playlistFiles');
+    const idx = sel.selectedIndex;
+    if (idx <= 0) return;
+    const tmp = playlistList[idx]; playlistList[idx] = playlistList[idx - 1]; playlistList[idx - 1] = tmp;
+    renderPlaylist(); sel.selectedIndex = idx - 1;
+  }
+
+  function moveDown() {
+    const sel = document.getElementById('playlistFiles');
+    const idx = sel.selectedIndex;
+    if (idx < 0 || idx >= playlistList.length - 1) return;
+    const tmp = playlistList[idx]; playlistList[idx] = playlistList[idx + 1]; playlistList[idx + 1] = tmp;
+    renderPlaylist(); sel.selectedIndex = idx + 1;
+  }
+
+  async function startLoop() {
+    if (playlistList.length === 0) return alert('La playlist è vuota!');
+    const channel = document.getElementById('loopChannel').value;
+    const minutes = parseInt(document.getElementById('loopIntervalMin').value) || 3;
+    const intervalSec = minutes * 60;
+    try {
+      const res = await fetch('/api/admin/set-loop?channel=' + channel + '&files=' + encodeURIComponent(JSON.stringify(playlistList)) + '&interval=' + intervalSec, { method: 'POST', headers: getHeaders() });
+      if (res.ok) { alert('✅ Loop avviato su "' + channel + '" con ' + playlistList.length + ' file ogni ' + minutes + ' minuti'); loadLoopData(); }
+      else { const d = await res.json(); alert('Errore: ' + (d.detail || '')); }
+    } catch (err) { alert('Errore rete'); }
+  }
+
+  async function stopLoop(channel) {
+    if (!confirm('Fermare loop su "' + channel + '"?')) return;
+    await fetch('/api/admin/loop/' + channel, { method: 'DELETE', headers: getHeaders() });
+    loadLoopData();
+  }
+
+  // ========== LOGOUT ==========
+  async function logout() {
+    await fetch('/api/logout', { method: 'POST', headers: getHeaders() });
+    localStorage.removeItem('token');
+    window.location.href = "/";
+  }
+
+  // ========== AVVIO ==========
+  loadFiles();
+  loadChannels();
+  loadLoopData();
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+nohup: input ignorato
+INFO:     Started server process [14640]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+📻 Radio dell'Arte: UI su http://127.0.0.1:8000/ | API: /api/status
+INFO:     127.0.0.1:47786 - "POST /upload/?channel=arte_visiva HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47790 - "POST /schedule/?channel=arte_visiva&filename=jingle_arte.wav&cron_expression=*%20*%20*%20*%20* HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [14640]

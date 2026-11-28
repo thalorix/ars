@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Radio dell'Arte</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#ffd369">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',sans-serif;background:linear-gradient(135deg,#1a1a2e,#16213e);color:#eee;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.box{width:100%;max-width:420px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:35px;backdrop-filter:blur(12px)}
+.logo{text-align:center;font-size:2.4em;margin-bottom:8px}
+h1{text-align:center;font-size:1.5em;color:#ffd369;margin-bottom:6px}
+.sub{text-align:center;opacity:.6;font-size:.9em;margin-bottom:25px}
+.tabs{display:flex;gap:8px;margin-bottom:20px}
+.tab{flex:1;padding:10px;text-align:center;border-radius:10px;cursor:pointer;background:rgba(255,255,255,.05);border:1px solid transparent;font-weight:bold}
+.tab.active{background:#ffd369;color:#1a1a2e}
+input{width:100%;padding:12px;margin-bottom:12px;border-radius:10px;border:1px solid #444;background:#0a0a14;color:#fff;font-size:1em}
+input:focus{outline:none;border-color:#ffd369}
+.btn{width:100%;padding:13px;border:none;border-radius:10px;background:#ffd369;color:#1a1a2e;font-weight:bold;font-size:1.05em;cursor:pointer}
+.btn:hover{background:#ffbf3d}
+.msg{text-align:center;margin-top:12px;font-size:.9em;min-height:20px}
+.err{color:#ff6b6b}.ok{color:#4caf50}
+.privacy{display:flex;gap:8px;align-items:flex-start;margin-bottom:14px;font-size:.82em;opacity:.85}
+.privacy input{width:auto;margin:3px 0 0}
+.hidden{display:none}
+</style></head><body>
+<div class="box">
+  <div class="logo">📻</div><h1>Radio dell'Arte</h1>
+  <p class="sub">Arte, letteratura e cultura in streaming</p>
+  <div class="tabs"><div class="tab active" id="tLogin">Accedi</div><div class="tab" id="tReg">Registrati</div></div>
+  <form id="fLogin" onsubmit="return doLogin(event)">
+    <input type="email" id="liEmail" placeholder="Email" required>
+    <input type="password" id="liPass" placeholder="Password" required>
+    <button class="btn">🔓 Entra</button>
+  </form>
+  <form id="fReg" class="hidden" onsubmit="return doReg(event)">
+    <input type="text" id="rgNome" placeholder="Nome" maxlength="50" required>
+    <input type="email" id="rgEmail" placeholder="Email" required>
+    <input type="password" id="rgPass" placeholder="Password (min 6)" minlength="6" required>
+    <label class="privacy"><input type="checkbox" id="rgOk" required> Ho letto e acconsento al trattamento dei dati (GDPR).</label>
+    <button class="btn">✨ Crea Account</button>
+  </form>
+  <p class="msg" id="msg"></p>
+</div>
+<script>
+if('serviceWorker' in navigator){navigator.serviceWorker.register('/service-worker.js').catch(e=>console.log('SW error:',e));}
+const tLogin=document.getElementById('tLogin'),tReg=document.getElementById('tReg');
+tLogin.onclick=()=>{tLogin.classList.add('active');tReg.classList.remove('active');document.getElementById('fLogin').classList.remove('hidden');document.getElementById('fReg').classList.add('hidden');msg('');};
+tReg.onclick=()=>{tReg.classList.add('active');tLogin.classList.remove('active');document.getElementById('fReg').classList.remove('hidden');document.getElementById('fLogin').classList.add('hidden');msg('');};
+function msg(t,c){const m=document.getElementById('msg');m.textContent=t;m.className='msg '+(c||'');}
+function go(d){const target=d.ruolo==='owner'?'/admin':'/radio';location.href=target+'?token='+d.token;}
+async function doLogin(e){e.preventDefault();const q='?email='+encodeURIComponent(document.getElementById('liEmail').value)+'&password='+encodeURIComponent(document.getElementById('liPass').value);
+  try{const r=await fetch('/api/login'+q,{method:'POST'});const d=await r.json();if(!r.ok){msg(d.detail||'Errore','err');return false;}localStorage.setItem('token',d.token);msg('Benvenuto '+d.nome+'!','ok');setTimeout(()=>go(d),500);}catch(err){msg('Connessione fallita','err');}return false;}
+async function doReg(e){e.preventDefault();const q='?nome='+encodeURIComponent(document.getElementById('rgNome').value)+'&email='+encodeURIComponent(document.getElementById('rgEmail').value)+'&password='+encodeURIComponent(document.getElementById('rgPass').value)+'&consenso='+document.getElementById('rgOk').checked;
+  try{const r=await fetch('/api/register'+q,{method:'POST'});const d=await r.json();if(!r.ok){msg(d.detail||'Errore','err');return false;}msg('Account creato! Ora accedi.','ok');setTimeout(()=>tLogin.click(),1000);}catch(err){msg('Connessione fallita','err');}return false;}
+const tok=localStorage.getItem('token');if(tok){fetch('/api/me',{headers:{'x-token':tok}}).then(r=>{if(r.ok)return r.json();}).then(d=>{if(d)go(d);});}
+</script></body></html>

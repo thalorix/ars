@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Radio dell'Arte</title>
+<style>
+body{background:#1a1a2e;color:#eee;font-family:'Segoe UI',sans-serif;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0}
+.case{background:#16213e;border-radius:20px;padding:30px;width:420px;border:1px solid rgba(255,255,255,.1);box-shadow:0 20px 50px rgba(0,0,0,.5)}
+.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}
+.brand{font-size:1.3em;font-weight:bold;color:#ffd369}
+.mini{background:rgba(255,255,255,.1);border:1px solid #ffd369;color:#ffd369;padding:4px 10px;border-radius:12px;cursor:pointer;font-size:.85em}
+.display{background:#0a0a14;border-radius:10px;padding:15px;margin-bottom:20px;border:2px solid #333}
+.onair{color:#ff4444;font-weight:bold;font-size:.8em;letter-spacing:2px;animation:blink 2s infinite;display:none}
+.onair.active{display:block}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
+.track{font-size:1em;margin-top:5px;color:#ffd369;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.freq{font-size:2.5em;font-weight:bold;text-align:right;font-family:'Courier New',monospace}
+.controls{display:flex;gap:15px;align-items:center;margin-bottom:15px}
+.play{background:#ffd369;color:#1a1a2e;border:none;width:60px;height:60px;border-radius:50%;font-size:1.5em;cursor:pointer;flex-shrink:0}
+.play:hover{transform:scale(1.05)}
+.sel{flex:1;background:#0a0a14;color:#ffd369;border:1px solid #444;padding:8px;border-radius:8px;font-size:1em}
+.vu{display:flex;gap:3px;height:40px;align-items:flex-end;justify-content:center;margin-top:10px}
+.vu div{width:8px;background:linear-gradient(to top,#4caf50,#ffeb3b,#f44336);border-radius:2px;height:5%;transition:height .1s}
+.vol{display:flex;align-items:center;gap:10px;margin-top:15px}
+input[type=range]{flex:1;accent-color:#ffd369}
+</style></head><body>
+<div class="case">
+  <div class="header"><div class="brand">📻 RADIO DELL'ARTE</div>
+    <div><span id="who" style="font-size:.85em;opacity:.8"></span>
+    <button class="mini" onclick="exportData()">📄</button>
+    <button class="mini" onclick="logout()">Esci</button></div></div>
+  <div class="display"><div class="onair" id="onAir">● IN ONDA</div>
+    <div class="track" id="track">--</div><div class="freq" id="freq">--.-</div></div>
+  <div class="controls"><button class="play" id="playBtn">▶</button>
+    <select class="sel" id="chSel" onchange="changeChannel()"></select></div>
+  <div class="vu" id="vu"></div>
+  <div class="vol"><span>🔈</span><input type="range" min="0" max="100" value="70" id="vol"><span>🔊</span></div>
+</div>
+<audio id="audio" crossorigin="anonymous"></audio>
+<script>
+const params=new URLSearchParams(location.search);
+const token=params.get('token')||localStorage.getItem('token')||'';
+if(!token){location.href='/';}
+localStorage.setItem('token',token);
+fetch('/api/me',{headers:{'x-token':token}}).then(r=>{if(!r.ok){localStorage.removeItem('token');location.href='/';}return r.json();}).then(d=>{if(d)document.getElementById('who').textContent='Ciao, '+d.nome;});
+
+const audio=document.getElementById('audio');
+const vu=document.getElementById('vu');
+for(let i=0;i<20;i++){const b=document.createElement('div');vu.appendChild(b);}
+const bars=vu.querySelectorAll('div');
+document.getElementById('vol').oninput=e=>audio.volume=e.target.value/100;
+
+let ctxA,analyser,data,srcNode,playing=false,lastUrl=null;
+
+fetch('/api/channels').then(r=>r.json()).then(chs=>{
+  const sel=document.getElementById('chSel');
+  sel.innerHTML=chs.map(c=>'<option value="'+c.id+'" data-freq="'+c.freq+'">'+c.nome+' ('+c.freq+')</option>').join('');
+  changeChannel();
+});
+
+function changeChannel(){
+  const sel=document.getElementById('chSel');
+  document.getElementById('freq').textContent=sel.options[sel.selectedIndex].dataset.freq;
+  checkSchedule();
+}
+
+async function checkSchedule(){
+  const ch=document.getElementById('chSel').value;
+  try{
+    const r=await fetch('/api/current-track?channel='+ch);
+    const d=await r.json();
+    if(d.status==='playing'){
+      document.getElementById('track').textContent='🎵 '+d.filename;
+      document.getElementById('onAir').classList.add('active');
+      if(lastUrl!==d.url){lastUrl=d.url;audio.src=d.url;if(playing)audio.play().catch(()=>{});}
+    }else{
+      document.getElementById('track').textContent='In attesa di trasmissione...';
+      document.getElementById('onAir').classList.remove('active');
+    }
+  }catch(e){}
+}
+
+document.getElementById('playBtn').onclick=async()=>{
+  if(playing){audio.pause();playing=false;document.getElementById('playBtn').textContent='▶';}
+  else{
+    if(!audio.src)await checkSchedule();
+    try{await audio.play();playing=true;document.getElementById('playBtn').textContent='⏸';initVU();}
+    catch(e){document.getElementById('track').textContent='Nessun segnale';}
+  }
+};
+
+function initVU(){
+  if(ctxA)return;
+  ctxA=new (window.AudioContext||window.webkitAudioContext)();
+  analyser=ctxA.createAnalyser();analyser.fftSize=64;
+  srcNode=ctxA.createMediaElementSource(audio);
+  srcNode.connect(analyser);analyser.connect(ctxA.destination);
+  data=new Uint8Array(analyser.frequencyBinCount);
+  animate();
+}
+function animate(){
+  requestAnimationFrame(animate);
+  if(!playing){bars.forEach(b=>b.style.height='5%');return;}
+  analyser.getByteFrequencyData(data);
+  const step=Math.floor(data.length/bars.length);
+  bars.forEach((b,i)=>b.style.height=Math.max(5,(data[i*step]/255)*100)+'%');
+}
+
+setInterval(checkSchedule,5000);
+
+async function exportData(){
+  const r=await fetch('/api/export',{headers:{'x-token':token}});const d=await r.json();
+  const blob=new Blob([JSON.stringify(d,null,2)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='miei-dati.json';a.click();
+}
+async function logout(){
+  await fetch('/api/logout?token='+token,{method:'POST',headers:{'x-token':token}});
+  localStorage.removeItem('token');location.href='/';
+}
+</script></body></html>
