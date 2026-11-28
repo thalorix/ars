@@ -11,7 +11,11 @@ from mutagen.oggvorbis import OggVorbis
 app = FastAPI(title="Radio dell'Arte Pro")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-UPLOAD_DIR = "uploads"
+import os as _os
+UPLOAD_DIR = _os.environ.get("RENDER_DISK_PATH", "/data") + "/uploads" if _os.path.exists("/data") else "uploads"
+BACKUP_DIR = _os.environ.get("RENDER_DISK_PATH", "/data") + "/backups" if _os.path.exists("/data") else "backups"
+_os.makedirs(UPLOAD_DIR, exist_ok=True)
+_os.makedirs(BACKUP_DIR, exist_ok=True)
 BACKUP_DIR = "backups"
 USERS_FILE = "users.json"
 SESSIONS_FILE = "sessions.json"
@@ -24,7 +28,7 @@ OWNER_PASS = "arte2026"
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(BACKUP_DIR, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")  # Render: /data/uploads
 
 MIME = {"mp3": "audio/mpeg", "wav": "audio/wav", "ogg": "audio/ogg", "m4a": "audio/mp4",
         "aac": "audio/aac", "flac": "audio/flac", "opus": "audio/opus", "webm": "audio/webm",
