@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Radio dell'Arte - Stanze</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',sans-serif;background:linear-gradient(135deg,#1a1a2e,#16213e);color:#eee;min-height:100vh;padding:30px}
+.container{max-width:1200px;margin:0 auto}
+.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:30px;flex-wrap:wrap;gap:15px}
+h1{color:#ffd369;font-size:1.8em}
+.user-info{display:flex;gap:10px;align-items:center;font-size:.9em}
+.mini{background:rgba(255,255,255,.1);border:1px solid #ffd369;color:#ffd369;padding:6px 14px;border-radius:15px;cursor:pointer;font-size:.85em}
+.mini:hover{background:rgba(255,211,105,.2)}
+.subtitle{opacity:.6;margin-bottom:30px}
+.rooms-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:25px}
+.room-card{background:#16213e;border-radius:16px;padding:25px;border:1px solid rgba(255,255,255,.1);transition:.3s;cursor:pointer;position:relative;overflow:hidden}
+.room-card:hover{transform:translateY(-5px);box-shadow:0 15px 35px rgba(0,0,0,.4);border-color:#ffd369}
+.room-card.live{border-color:#4caf50}
+.room-card.live::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,#4caf50,#8bc34a)}
+.room-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:15px}
+.room-name{font-size:1.3em;font-weight:bold;color:#ffd369}
+.room-freq{font-family:'Courier New',monospace;color:#888;font-size:.9em}
+.live-badge{background:#f44336;color:white;padding:3px 10px;border-radius:10px;font-size:.7em;font-weight:bold;animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}
+.now-playing{background:#0a0a14;border-radius:10px;padding:15px;margin:15px 0;min-height:70px}
+.np-title{font-size:1em;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.np-artist{font-size:.85em;color:#aaa;margin-top:4px}
+.np-silent{color:#666;font-style:italic;text-align:center;padding:10px}
+.room-footer{display:flex;justify-content:space-between;align-items:center;margin-top:15px;font-size:.85em;color:#888}
+.listeners{display:flex;align-items:center;gap:5px}
+.dot{width:8px;height:8px;background:#4caf50;border-radius:50%;display:inline-block}
+.dot.off{background:#555}
+.enter-btn{width:100%;margin-top:15px;padding:12px;background:#ffd369;color:#1a1a2e;border:none;border-radius:10px;font-weight:bold;cursor:pointer;transition:.2s}
+.enter-btn:hover{background:#ffbf3d}
+.empty-state{text-align:center;padding:60px;color:#666}
+</style></head><body>
+<div class="container">
+  <div class="header">
+    <div><h1>🏛️ Stanze di Radio dell'Arte</h1>
+    <p class="subtitle">Scegli una stanza ed entra. Ogni stanza trasmette in modo indipendente.</p></div>
+    <div class="user-info"><span id="who"></span>
+      <button class="mini" onclick="exportData()">📄 I miei dati</button>
+      <button class="mini" onclick="logout()">🚪 Esci</button></div>
+  </div>
+  <div id="roomsGrid" class="rooms-grid"><div class="empty-state">Caricamento stanze...</div></div>
+</div>
+<script>
+const params=new URLSearchParams(location.search);
+let token=params.get('token')||localStorage.getItem('token')||'';
+if(!token||token==='undefined'){localStorage.removeItem('token');location.href='/';}
+localStorage.setItem('token',token);
+
+let meName='';
+fetch('/api/me',{headers:{'x-token':token}}).then(r=>{if(!r.ok||r.status===401){localStorage.clear();location.href='/';return null;}return r.json();}).then(d=>{
+  if(d){meName=d.nome;document.getElementById('who').textContent='👤 '+d.nome;}
+});
+
+async function loadRooms(){
+  const r=await fetch('/api/rooms');
+  const d=await r.json();
+  const grid=document.getElementById('roomsGrid');
+  if(!d.rooms||d.rooms.length===0){grid.innerHTML='<div class="empty-state">Nessuna stanza disponibile</div>';return;}
+  grid.innerHTML=d.rooms.map(room=>`
+    <div class="room-card ${room.active?'live':''}" onclick="enterRoom('${room.id}','${room.nome}')">
+      <div class="room-header">
+        <div><div class="room-name">${room.nome}</div>
+        <div class="room-freq">${room.freq} MHz</div></div>
+        ${room.active?'<span class="live-badge">● LIVE</span>':''}
+      </div>
+      <div class="now-playing">
+        ${room.active?`<div class="np-title">🎵 ${room.now_playing}</div><div class="np-artist">${room.artist}</div>`:'<div class="np-silent">Stanza in silenzio</div>'}
+      </div>
+      <div class="room-footer">
+        <div class="listeners"><span class="dot ${room.listeners>0?'':'off'}"></span>
+        <span id="count-${room.id}">${room.listeners} ascoltator${room.listeners===1?'e':'i'}</span></div>
+        <div>${room.active?'In rotazione':'Inattiva'}</div>
+      </div>
+      <button class="enter-btn" onclick="event.stopPropagation();enterRoom('${room.id}','${room.nome}')">
+        ${room.active?'▶️ Entra nella stanza':'🔇 Stanza vuota'}
+      </button>
+    </div>
+  `).join('');
+}
+
+function enterRoom(id,nome){
+  location.href='/radio?room='+id+'&name='+encodeURIComponent(nome)+'&token='+token;
+}
+
+async function exportData(){
+  const r=await fetch('/api/export',{headers:{'x-token':token}});const d=await r.json();
+  const blob=new Blob([JSON.stringify(d,null,2)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='miei-dati.json';a.click();
+}
+async function logout(){
+  await fetch('/api/logout?token='+token,{method:'POST',headers:{'x-token':token}});
+  localStorage.removeItem('token');location.href='/';
+}
+
+loadRooms();
+setInterval(loadRooms,10000);
+</script></body></html>

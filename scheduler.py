@@ -1,38 +1,44 @@
-from fastapi import FastAPI, File, UploadFile, HTTPException, Header, Depends, Query
+from fastapi import FastAPI, File, UploadFile, HTTPException, Header, Depends, Query, WebSocket, WebSocketDisconnect, Response, Response
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-import os, json, datetime, hashlib, secrets, re, subprocess, shutil
-from mutagen.id3 import ID3, TIT2, TPE1, TALB
+import os, json, datetime, hashlib, secrets, re, asyncio
 from mutagen.mp3 import MP3
 from mutagen.flac import FLAC
 from mutagen.oggvorbis import OggVorbis
 
-app = FastAPI(title="Radio dell'Arte Pro")
+app = FastAPI(title="Radio dell Arte - Stanze")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-import os as _os
-UPLOAD_DIR = _os.environ.get("RENDER_DISK_PATH", "/data") + "/uploads" if _os.path.exists("/data") else "uploads"
-BACKUP_DIR = _os.environ.get("RENDER_DISK_PATH", "/data") + "/backups" if _os.path.exists("/data") else "backups"
-_os.makedirs(UPLOAD_DIR, exist_ok=True)
-_os.makedirs(BACKUP_DIR, exist_ok=True)
-BACKUP_DIR = "backups"
-USERS_FILE = "users.json"
-SESSIONS_FILE = "sessions.json"
-SCHEDULE_FILE = "schedule.json"
-CHANNELS_FILE = "channels.json"
+# Render: se esiste /data (disco persistente), usa quello
+_DATA = "/data" if os.path.exists("/data") else "."
+UPLOAD_DIR = os.path.join(_DATA, "uploads")
+BACKUP_DIR = os.path.join(_DATA, "backups")
+USERS_FILE = os.path.join(_DATA, "users.json")
+SESSIONS_FILE = os.path.join(_DATA, "sessions.json")
+CHANNELS_FILE = os.path.join(_DATA, "channels.json")
 ROTATION_FILE = "rotations.json"
-METADATA_FILE = "metadata.json"
+METADATA_FILE = os.path.join(_DATA, "metadata.json")
 OWNER_EMAIL = "matteo@radioarte.it"
 OWNER_PASS = "arte2026"
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(BACKUP_DIR, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")  # Render: /data/uploads
+app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+
+# Service worker e favicon nella root
+@app.get("/service-worker.js")
+def service_worker():
+    from fastapi.responses import PlainTextResponse
+    try:
+        with open("service-worker.js", "r") as f:
+            return PlainTextResponse(f.read(), media_type="application/javascript")
+    except:
+        return PlainTextResponse("// SW non disponibile", media_type="application/javascript")
 
 MIME = {"mp3": "audio/mpeg", "wav": "audio/wav", "ogg": "audio/ogg", "m4a": "audio/mp4",
         "aac": "audio/aac", "flac": "audio/flac", "opus": "audio/opus", "webm": "audio/webm",
-        "wma": "audio/x-ms-wma", "aiff": "audio/aiff", "mp4": "video/mp4"}
+        "aiff": "audio/aiff", "mp4": "video/mp4"}
 
 def load(f, default):
     if os.path.exists(f):
@@ -57,34 +63,26 @@ def valid_email(e): return re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", e)
 def valid_cid(c): return re.match(r"^[a-z0-9_]+$", c)
 
 def extract_metadata(filepath):
-    """Estrae metadati ID3/tag da file audio"""
     try:
         if filepath.endswith(".mp3"):
-            audio = MP3(filepath)
-            tags = audio.tags
-            if tags:
-                return {
-                    "title": str(tags.get("TIT2", "Sconosciuto")),
-                    "artist": str(tags.get("TPE1", "Sconosciuto")),
-                    "album": str(tags.get("TALB", ""))
-                }
+            a = MP3(filepath)
+            if a.tags:
+                return {"title": str(a.tags.get("TIT2", "Sconosciuto")),
+                        "artist": str(a.tags.get("TPE1", "Sconosciuto")),
+                        "duration": int(a.info.length)}
         elif filepath.endswith(".flac"):
-            audio = FLAC(filepath)
-            return {
-                "title": audio.get("title", ["Sconosciuto"])[0],
-                "artist": audio.get("artist", ["Sconosciuto"])[0],
-                "album": audio.get("album", [""])[0]
-            }
+            a = FLAC(filepath)
+            return {"title": a.get("title", ["Sconosciuto"])[0],
+                    "artist": a.get("artist", ["Sconosciuto"])[0],
+                    "duration": int(a.info.length)}
         elif filepath.endswith(".ogg"):
-            audio = OggVorbis(filepath)
-            return {
-                "title": audio.get("title", ["Sconosciuto"])[0],
-                "artist": audio.get("artist", ["Sconosciuto"])[0],
-                "album": audio.get("album", [""])[0]
-            }
+            a = OggVorbis(filepath)
+            return {"title": a.get("title", ["Sconosciuto"])[0],
+                    "artist": a.get("artist", ["Sconosciuto"])[0],
+                    "duration": int(a.info.length)}
     except Exception as e:
-        print(f"Errore metadati {filepath}: {e}")
-    return {"title": os.path.basename(filepath), "artist": "Sconosciuto", "album": ""}
+        print(f"Meta err: {e}")
+    return {"title": os.path.basename(filepath), "artist": "Sconosciuto", "duration": 0}
 
 def seed():
     users = load(USERS_FILE, [])
@@ -100,7 +98,7 @@ seed()
 
 def get_user(x_token: str = Header(None), token: str = Query(None)):
     actual = x_token or token
-    if not actual: return None
+    if not actual or actual == "undefined": return None
     sessions = load(SESSIONS_FILE, {})
     if actual not in sessions: return None
     uid = sessions[actual]["user_id"]
@@ -117,25 +115,104 @@ def require_owner(u: dict = Depends(require_user)):
     if u["ruolo"] != "owner": raise HTTPException(403, "Solo Owner")
     return u
 
-def get_current_loop(channel_id):
+# ==========================================
+# MOTORE STANZE: sincronizzazione temporale
+# ==========================================
+def get_room_state(channel_id):
+    """Ritorna lo stato della stanza: quale brano, a che secondo, quanti utenti"""
     rots = load(ROTATION_FILE, {})
     rot = rots.get(channel_id)
-    if not rot or not rot.get("files"): return None
+    if not rot or not rot.get("files"):
+        return {"active": False, "listeners": len(room_users.get(channel_id, []))}
+    
     now = datetime.datetime.now().timestamp()
-    elapsed = now - rot["last_switch"]
-    steps = int(elapsed // rot["interval"])
-    idx = (rot["index"] + steps) % len(rot["files"])
-    return rot["files"][idx]
+    elapsed_total = now - rot["last_switch"]
+    interval = rot["interval"]
+    files = rot["files"]
+    
+    # Quale brano e' in onda ORA (deterministico)
+    steps = int(elapsed_total // interval)
+    idx = (rot["index"] + steps) % len(files)
+    current_file = files[idx]
+    
+    # Da quanti secondi e' iniziato QUESTO brano
+    track_start = rot["last_switch"] + steps * interval
+    elapsed_in_track = now - track_start
+    remaining = interval - elapsed_in_track
+    
+    meta = load(METADATA_FILE, {}).get(current_file, {})
+    
+    return {
+        "active": True,
+        "filename": current_file,
+        "url": "/uploads/" + current_file,
+        "elapsed_in_track": round(elapsed_in_track, 2),
+        "track_duration": interval,
+        "remaining": round(remaining, 2),
+        "metadata": meta,
+        "listeners": len(room_users.get(channel_id, [])),
+        "position": idx,
+        "total": len(files)
+    }
 
+# ==========================================
+# PRESENCE: WebSocket per chi e' nella stanza
+# ==========================================
+room_users = {}  # channel_id -> list of {"nome": ..., "ws": ...}
+
+class RoomManager:
+    def __init__(self):
+        self.active = {}  # ws -> (channel, nome)
+    
+    async def join(self, channel_id: str, nome: str, ws: WebSocket):
+        if channel_id not in room_users:
+            room_users[channel_id] = []
+        room_users[channel_id].append({"nome": nome, "ws": ws})
+        self.active[ws] = (channel_id, nome)
+        await self.broadcast(channel_id, {"type": "presence", "listeners": self.get_listeners(channel_id)})
+    
+    def leave(self, ws: WebSocket):
+        if ws in self.active:
+            channel_id, nome = self.active.pop(ws)
+            if channel_id in room_users:
+                room_users[channel_id] = [u for u in room_users[channel_id] if u["ws"] != ws]
+                asyncio.create_task(self.broadcast(channel_id, {"type": "presence", "listeners": self.get_listeners(channel_id)}))
+    
+    def get_listeners(self, channel_id):
+        return [u["nome"] for u in room_users.get(channel_id, [])]
+    
+    async def broadcast(self, channel_id, data):
+        if channel_id not in room_users: return
+        msg = json.dumps(data)
+        dead = []
+        for u in room_users[channel_id]:
+            try:
+                await u["ws"].send_text(msg)
+            except:
+                dead.append(u["ws"])
+        for d in dead:
+            self.leave(d)
+
+manager = RoomManager()
+
+# ==========================================
+# PAGINE
+# ==========================================
 @app.get("/", response_class=HTMLResponse)
 def home(): return open("home.html", encoding="utf-8").read()
 
+@app.get("/rooms", response_class=HTMLResponse)
+def rooms_page(): return open("rooms.html", encoding="utf-8").read()
+
 @app.get("/radio", response_class=HTMLResponse)
-def radio_page(u: dict = Depends(require_user)): return open("radio.html", encoding="utf-8").read()
+def radio_page(): return open("radio.html", encoding="utf-8").read()
 
 @app.get("/admin", response_class=HTMLResponse)
 def admin_page(u: dict = Depends(require_owner)): return open("admin.html", encoding="utf-8").read()
 
+# ==========================================
+# AUTH API
+# ==========================================
 @app.post("/api/register")
 def register(nome: str, email: str, password: str, consenso: bool = False):
     if not nome.strip() or len(password) < 6 or not valid_email(email) or not consenso:
@@ -171,26 +248,65 @@ def logout(x_token: str = Header(None), token: str = Query(None)):
 def export(u: dict = Depends(require_user)):
     return {"nome": u["nome"], "email": u["email"], "ruolo": u["ruolo"], "registrato": u["registrato"]}
 
-@app.get("/api/channels")
-def channels(): return load(CHANNELS_FILE, [])
+# ==========================================
+# STANZE API (ex canali)
+# ==========================================
+@app.get("/api/rooms")
+def rooms():
+    """Lista stanze con stato live"""
+    chs = load(CHANNELS_FILE, [])
+    result = []
+    for c in chs:
+        state = get_room_state(c["id"])
+        result.append({
+            "id": c["id"], "nome": c["nome"], "freq": c["freq"],
+            "active": state.get("active", False),
+            "listeners": state.get("listeners", 0),
+            "now_playing": state.get("metadata", {}).get("title", "Silenzio") if state.get("active") else "Silenzio",
+            "artist": state.get("metadata", {}).get("artist", "") if state.get("active") else ""
+        })
+    return {"rooms": result}
 
-@app.post("/api/admin/channels")
-def create_channel(channel_id: str, nome: str, freq: str, u: dict = Depends(require_owner)):
+@app.get("/api/room/{channel_id}/state")
+def room_state(channel_id: str):
+    """Stato preciso della stanza per il player (sincronizzazione)"""
+    state = get_room_state(channel_id)
+    if not state.get("active"):
+        return {"active": False, "message": "Stanza vuota, nessun loop attivo"}
+    return state
+
+@app.post("/api/admin/rooms")
+def create_room(channel_id: str, nome: str, freq: str, u: dict = Depends(require_owner)):
     if not valid_cid(channel_id): raise HTTPException(400, "ID non valido")
     chs = load(CHANNELS_FILE, [])
     if any(c["id"] == channel_id for c in chs): raise HTTPException(400, "ID gia esistente")
     chs.append({"id": channel_id, "nome": nome.strip(), "freq": freq.strip()})
     save(CHANNELS_FILE, chs)
-    return {"message": "Canale creato"}
+    return {"message": "Stanza creata"}
 
-@app.delete("/api/admin/channels/{channel_id}")
-def delete_channel(channel_id: str, u: dict = Depends(require_owner)):
-    if channel_id in ["arte_visiva", "letteratura"]: raise HTTPException(400, "Canale default non eliminabile")
+@app.delete("/api/admin/rooms/{channel_id}")
+def delete_room(channel_id: str, u: dict = Depends(require_owner)):
+    if channel_id in ["arte_visiva", "letteratura"]: raise HTTPException(400, "Stanza di default non eliminabile")
     chs = [c for c in load(CHANNELS_FILE, []) if c["id"] != channel_id]
     save(CHANNELS_FILE, chs)
     rots = load(ROTATION_FILE, {}); rots.pop(channel_id, None); save(ROTATION_FILE, rots)
-    return {"message": "Canale eliminato"}
+    return {"message": "Stanza eliminata"}
 
+# Alias per compatibilita admin attuale
+@app.get("/api/channels")
+def channels(): return load(CHANNELS_FILE, [])
+
+@app.post("/api/admin/channels")
+def create_channel(channel_id: str, nome: str, freq: str, u: dict = Depends(require_owner)):
+    return create_room(channel_id, nome, freq, u)
+
+@app.delete("/api/admin/channels/{channel_id}")
+def delete_channel(channel_id: str, u: dict = Depends(require_owner)):
+    return delete_room(channel_id, u)
+
+# ==========================================
+# FILE API
+# ==========================================
 @app.get("/api/admin/files")
 def files(u: dict = Depends(require_owner)):
     return {"files": sorted([f for f in os.listdir(UPLOAD_DIR) if os.path.isfile(os.path.join(UPLOAD_DIR, f))])}
@@ -198,17 +314,12 @@ def files(u: dict = Depends(require_owner)):
 @app.post("/api/admin/upload")
 async def upload(channel: str, file: UploadFile = File(...), u: dict = Depends(require_owner)):
     chs = load(CHANNELS_FILE, [])
-    if not any(c["id"] == channel for c in chs): raise HTTPException(400, "Canale non valido")
+    if not any(c["id"] == channel for c in chs): raise HTTPException(400, "Stanza non valida")
     fn = datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + file.filename
     filepath = os.path.join(UPLOAD_DIR, fn)
     with open(filepath, "wb") as b: b.write(await file.read())
-    
-    # Estrai e salva metadati
     meta = extract_metadata(filepath)
-    metadata = load(METADATA_FILE, {})
-    metadata[fn] = meta
-    save(METADATA_FILE, metadata)
-    
+    metadata = load(METADATA_FILE, {}); metadata[fn] = meta; save(METADATA_FILE, metadata)
     return {"filename": fn, "metadata": meta, "message": "Caricato"}
 
 @app.delete("/api/admin/files/{filename:path}")
@@ -223,6 +334,9 @@ def delete_file(filename: str, u: dict = Depends(require_owner)):
     meta = load(METADATA_FILE, {}); meta.pop(filename, None); save(METADATA_FILE, meta)
     return {"message": "Eliminato"}
 
+# ==========================================
+# LOOP API (playlist stanza)
+# ==========================================
 @app.get("/api/admin/loops")
 def get_loops(u: dict = Depends(require_owner)): return load(ROTATION_FILE, {})
 
@@ -230,80 +344,55 @@ def get_loops(u: dict = Depends(require_owner)): return load(ROTATION_FILE, {})
 def set_loop(channel: str, files: str, interval: int, u: dict = Depends(require_owner)):
     fl = json.loads(files)
     if not fl: raise HTTPException(400, "Lista vuota")
-    if not valid_cid(channel): raise HTTPException(400, "Canale errato")
+    if not valid_cid(channel): raise HTTPException(400, "Stanza errata")
     rots = load(ROTATION_FILE, {})
     rots[channel] = {"files": fl, "index": 0, "interval": max(10, interval),
                      "last_switch": datetime.datetime.now().timestamp()}
     save(ROTATION_FILE, rots)
-    return {"message": "Loop avviato con " + str(len(fl)) + " file"}
+    return {"message": "Stanza '" + channel + "' ora trasmette " + str(len(fl)) + " file in loop"}
 
 @app.delete("/api/admin/loop/{channel}")
 def stop_loop(channel: str, u: dict = Depends(require_owner)):
     rots = load(ROTATION_FILE, {}); rots.pop(channel, None); save(ROTATION_FILE, rots)
-    return {"message": "Loop fermato"}
+    return {"message": "Stanza fermata"}
 
-@app.get("/api/current-track")
-def current_track(channel: str = "arte_visiva"):
-    fn = get_current_loop(channel)
-    if not fn: return {"status": "silence", "channel": channel}
-    fp = os.path.join(UPLOAD_DIR, fn)
-    if not os.path.exists(fp): return {"status": "error", "message": "File mancante"}
-    meta = load(METADATA_FILE, {}).get(fn, {"title": fn, "artist": "Sconosciuto"})
-    return {"status": "playing", "channel": channel, "filename": fn,
-            "url": "/uploads/" + fn, "metadata": meta}
-
-@app.get("/now_playing/{channel}")
-def now_playing(channel: str):
-    fn = get_current_loop(channel)
-    if not fn: return {"status": "silence"}
-    fp = os.path.join(UPLOAD_DIR, fn)
-    if os.path.exists(fp):
-        ext = fn.split(".")[-1].lower()
-        return FileResponse(fp, media_type=MIME.get(ext, "application/octet-stream"))
-    return {"status": "error"}
-
-@app.post("/api/admin/backup")
-def create_backup(u: dict = Depends(require_owner)):
-    """Crea backup manuale"""
-    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_name = f"backup_{timestamp}.tar.gz"
-    backup_path = os.path.join(BACKUP_DIR, backup_name)
-    
+# ==========================================
+# PRESENCE: WebSocket per stanza
+# ==========================================
+@app.websocket("/ws/room/{channel_id}")
+async def room_ws(ws: WebSocket, channel_id: str, nome: str = "Anonimo"):
+    await ws.accept()
+    await manager.join(channel_id, nome, ws)
     try:
-        with shutil.make_archive(backup_path.replace(".tar.gz", ""), "gztar", UPLOAD_DIR):
-            pass
-        return {"message": "Backup creato", "filename": backup_name}
-    except Exception as e:
-        raise HTTPException(500, f"Errore backup: {str(e)}")
+        while True:
+            data = await ws.receive_text()
+            # Heartbeat
+            if data == "ping":
+                await ws.send_text(json.dumps({"type": "pong"}))
+    except WebSocketDisconnect:
+        manager.leave(ws)
 
-@app.get("/api/admin/backups")
-def list_backups(u: dict = Depends(require_owner)):
-    """Lista backup disponibili"""
-    backups = []
-    for f in os.listdir(BACKUP_DIR):
-        if f.endswith(".tar.gz"):
-            fp = os.path.join(BACKUP_DIR, f)
-            backups.append({
-                "filename": f,
-                "size": os.path.getsize(fp),
-                "created": datetime.datetime.fromtimestamp(os.path.getctime(fp)).isoformat()
-            })
-    return {"backups": sorted(backups, key=lambda x: x["created"], reverse=True)}
+@app.get("/favicon.ico")
+def favicon(): return Response(status_code=204)
 
-@app.delete("/api/admin/backups/{filename}")
-def delete_backup(filename: str, u: dict = Depends(require_owner)):
-    """Elimina un backup"""
-    fp = os.path.join(BACKUP_DIR, filename)
-    if not os.path.exists(fp): raise HTTPException(404, "Backup non trovato")
-    os.remove(fp)
-    return {"message": "Backup eliminato"}
+
+@app.get("/home.html", response_class=HTMLResponse)
+def home_html(): return open("home.html", encoding="utf-8").read()
+
+@app.get("/rooms.html", response_class=HTMLResponse)
+def rooms_html(): return open("rooms.html", encoding="utf-8").read()
+
+@app.get("/radio.html", response_class=HTMLResponse)
+def radio_html(): return open("radio.html", encoding="utf-8").read()
+
+@app.get("/admin.html", response_class=HTMLResponse)
+def admin_html(): return open("admin.html", encoding="utf-8").read()
 
 if __name__ == "__main__":
     import uvicorn
-    print("\n" + "=" * 50)
-    print("  RADIO DELL'ARTE PRO")
-    print("  HOME  : http://127.0.0.1:8000/")
+    print("\n" + "=" * 55)
+    print("  RADIO DELL'ARTE - STANZE")
+    print("  LOBBY : http://127.0.0.1:8000/rooms")
     print("  OWNER : matteo@radioarte.it / arte2026")
-    print("  ICECAST: http://127.0.0.1:8001/")
-    print("=" * 50 + "\n")
+    print("=" * 55 + "\n")
     uvicorn.run(app, host="127.0.0.1", port=8000)

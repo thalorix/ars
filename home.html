@@ -42,15 +42,19 @@ input:focus{outline:none;border-color:#ffd369}
   <p class="msg" id="msg"></p>
 </div>
 <script>
-if('serviceWorker' in navigator){navigator.serviceWorker.register('/service-worker.js').catch(e=>console.log('SW error:',e));}
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('/service-worker.js', {scope: '/'}).then(reg => {
+    console.log('✅ SW registrato:', reg.scope);
+  }).catch(e => console.warn('⚠️ SW non registrato:', e.message));
+}
 const tLogin=document.getElementById('tLogin'),tReg=document.getElementById('tReg');
 tLogin.onclick=()=>{tLogin.classList.add('active');tReg.classList.remove('active');document.getElementById('fLogin').classList.remove('hidden');document.getElementById('fReg').classList.add('hidden');msg('');};
 tReg.onclick=()=>{tReg.classList.add('active');tLogin.classList.remove('active');document.getElementById('fReg').classList.remove('hidden');document.getElementById('fLogin').classList.add('hidden');msg('');};
 function msg(t,c){const m=document.getElementById('msg');m.textContent=t;m.className='msg '+(c||'');}
-function go(d){const target=d.ruolo==='owner'?'/admin':'/radio';location.href=target+'?token='+d.token;}
+function go(d,t){const tk=t||d.token;if(!tk||tk==='undefined'){localStorage.removeItem('token');location.href='/';return;}const target=d.ruolo==='owner'?'/admin':'/rooms';location.href=target+'?token='+tk;}
 async function doLogin(e){e.preventDefault();const q='?email='+encodeURIComponent(document.getElementById('liEmail').value)+'&password='+encodeURIComponent(document.getElementById('liPass').value);
   try{const r=await fetch('/api/login'+q,{method:'POST'});const d=await r.json();if(!r.ok){msg(d.detail||'Errore','err');return false;}localStorage.setItem('token',d.token);msg('Benvenuto '+d.nome+'!','ok');setTimeout(()=>go(d),500);}catch(err){msg('Connessione fallita','err');}return false;}
 async function doReg(e){e.preventDefault();const q='?nome='+encodeURIComponent(document.getElementById('rgNome').value)+'&email='+encodeURIComponent(document.getElementById('rgEmail').value)+'&password='+encodeURIComponent(document.getElementById('rgPass').value)+'&consenso='+document.getElementById('rgOk').checked;
   try{const r=await fetch('/api/register'+q,{method:'POST'});const d=await r.json();if(!r.ok){msg(d.detail||'Errore','err');return false;}msg('Account creato! Ora accedi.','ok');setTimeout(()=>tLogin.click(),1000);}catch(err){msg('Connessione fallita','err');}return false;}
-const tok=localStorage.getItem('token');if(tok){fetch('/api/me',{headers:{'x-token':tok}}).then(r=>{if(r.ok)return r.json();}).then(d=>{if(d)go(d);});}
+const tok=localStorage.getItem('token');if(tok&&tok!=='undefined'&&tok.length>10){fetch('/api/me',{headers:{'x-token':tok}}).then(r=>{if(!r.ok){localStorage.removeItem('token');return;}return r.json();}).then(d=>{if(d)go(d,tok);});}else{localStorage.removeItem('token');}
 </script></body></html>
