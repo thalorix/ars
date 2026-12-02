@@ -1,6 +1,5 @@
 fastapi
 uvicorn[standard]
-gunicorn
 apscheduler
 mutagen
 python-multipart
