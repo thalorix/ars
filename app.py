@@ -388,6 +388,11 @@ def radio_html(): return open(os.path.join(os.path.dirname(__file__), "radio.htm
 @app.get("/admin.html", response_class=HTMLResponse)
 def admin_html(): return open(os.path.join(os.path.dirname(__file__), "admin.html"), encoding="utf-8").read()
 
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "time": datetime.datetime.now().isoformat()}
+
 if __name__ == "__main__":
     import uvicorn
     print("\n" + "=" * 55)
