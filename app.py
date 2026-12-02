@@ -395,9 +395,7 @@ def health():
 
 if __name__ == "__main__":
     import uvicorn
-    print("\n" + "=" * 55)
-    print("  RADIO DELL'ARTE - STANZE")
-    print("  LOBBY : http://127.0.0.1:8000/rooms")
-    print("  OWNER : matteo@radioarte.it / arte2026")
-    print("=" * 55 + "\n")
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    import os
+    port = int(os.environ.get("PORT", 10000))
+    print(f"🚀 Avvio uvicorn su porta {port}")
+    uvicorn.run(app, host="0.0.0.0", port=port)
