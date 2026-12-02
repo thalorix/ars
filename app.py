@@ -31,7 +31,7 @@ app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 def service_worker():
     from fastapi.responses import PlainTextResponse
     try:
-        with open("service-worker.js", "r") as f:
+        with open(os.path.join(os.path.dirname(__file__), "service-worker.js"), "r") as f:
             return PlainTextResponse(f.read(), media_type="application/javascript")
     except:
         return PlainTextResponse("// SW non disponibile", media_type="application/javascript")
@@ -199,16 +199,16 @@ manager = RoomManager()
 # PAGINE
 # ==========================================
 @app.get("/", response_class=HTMLResponse)
-def home(): return open("home.html", encoding="utf-8").read()
+def home(): return open(os.path.join(os.path.dirname(__file__), "home.html"), encoding="utf-8").read()
 
 @app.get("/rooms", response_class=HTMLResponse)
-def rooms_page(): return open("rooms.html", encoding="utf-8").read()
+def rooms_page(): return open(os.path.join(os.path.dirname(__file__), "rooms.html"), encoding="utf-8").read()
 
 @app.get("/radio", response_class=HTMLResponse)
-def radio_page(): return open("radio.html", encoding="utf-8").read()
+def radio_page(): return open(os.path.join(os.path.dirname(__file__), "radio.html"), encoding="utf-8").read()
 
 @app.get("/admin", response_class=HTMLResponse)
-def admin_page(u: dict = Depends(require_owner)): return open("admin.html", encoding="utf-8").read()
+def admin_page(u: dict = Depends(require_owner)): return open(os.path.join(os.path.dirname(__file__), "admin.html"), encoding="utf-8").read()
 
 # ==========================================
 # AUTH API
@@ -377,16 +377,16 @@ def favicon(): return Response(status_code=204)
 
 
 @app.get("/home.html", response_class=HTMLResponse)
-def home_html(): return open("home.html", encoding="utf-8").read()
+def home_html(): return open(os.path.join(os.path.dirname(__file__), "home.html"), encoding="utf-8").read()
 
 @app.get("/rooms.html", response_class=HTMLResponse)
-def rooms_html(): return open("rooms.html", encoding="utf-8").read()
+def rooms_html(): return open(os.path.join(os.path.dirname(__file__), "rooms.html"), encoding="utf-8").read()
 
 @app.get("/radio.html", response_class=HTMLResponse)
-def radio_html(): return open("radio.html", encoding="utf-8").read()
+def radio_html(): return open(os.path.join(os.path.dirname(__file__), "radio.html"), encoding="utf-8").read()
 
 @app.get("/admin.html", response_class=HTMLResponse)
-def admin_html(): return open("admin.html", encoding="utf-8").read()
+def admin_html(): return open(os.path.join(os.path.dirname(__file__), "admin.html"), encoding="utf-8").read()
 
 if __name__ == "__main__":
     import uvicorn
